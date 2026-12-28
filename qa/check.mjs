@@ -1,0 +1,77 @@
+import {chromium} from 'playwright-core'
+import sharp from 'sharp'
+import assert from 'node:assert/strict'
+const browser = await chromium.launch({channel:'msedge',headless:true})
+const url=process.argv[2]||'http://127.0.0.1:5173/'
+try{
+ const page=await browser.newPage({reducedMotion:'reduce'})
+ page.setDefaultTimeout(4000)
+ const errors=[]
+ page.on('pageerror',err=>errors.push(err.message))
+ page.on('response',r=>{if(r.status()>=400)errors.push(r.url())})
+ await page.goto(url,{waitUntil:'networkidle'})
+ await page.evaluate(async()=>{for(const img of document.images)img.loading='eager';await document.fonts.ready;await Promise.all(Array.from(document.images,i=>i.decode()))})
+ for(const width of [1440,390,320,768,1024,1280,1920]){
+  await page.setViewportSize({width,height:width<600?844:980})
+  if(width===1440||width===390||width===768){
+   await page.screenshot({path:'qa/'+width+'.png'})
+   const file=await page.screenshot({fullPage:true})
+   await sharp(file).resize(width===390?250:720).jpeg({quality:85}).toFile('qa/page-'+width+'.jpg')
+  }
+  console.log(width,await page.evaluate(()=>[document.documentElement.scrollWidth,document.querySelector('h1').scrollWidth,document.querySelector('.copy').clientWidth]))
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+ }
+ if(process.argv.includes('--screens'))process.exitCode=0
+ else {
+ const click=s=>page.locator(s).first().click()
+ const close=()=>click('dialog .icon')
+ const read=s=>page.locator(s).first().innerText()
+ await click('.nav-trigger')
+ await click('.nav-list button:nth-child(4)')
+ assert.match(await read('#catalog h2'),/ابزار برقی/)
+ await click('.hero .primary')
+ assert.equal(await page.locator('.catalog article').count(),8)
+ await click('.more')
+ assert.equal(await page.locator('.catalog article').count(),18)
+ await click('.tiles button:last-child')
+ assert(await page.locator('.catalog .empty').isVisible())
+ await click('.drills .favorite')
+ await click('.drills .card-bottom button')
+ await click('dialog .primary')
+ await click('[aria-label="افزایش تعداد"]')
+ assert.match(await read('.checkout'),/۵٬۷۸۰٬۰۰۰/)
+ assert(await page.locator('.checkout button').isDisabled())
+ await click('[aria-label="کاهش تعداد"]')
+ await page.reload({waitUntil:'networkidle'})
+ await click('.cart-button')
+ assert.match(await read('.checkout'),/۲٬۸۹۰٬۰۰۰/)
+ await click('[aria-label="حذف از سبد"]')
+ await close()
+ await click('.actions button.icon')
+ assert.match(await read('.line'),/ویوارکس/)
+ await click('dialog .favorite')
+ await page.keyboard.press('Escape')
+ await page.setViewportSize({width:390,height:844})
+ await click('.mobile-only')
+ await click('dialog .menu-link:nth-child(3)')
+ assert.equal(await page.locator('.catalog article').count(),6)
+ await page.locator('input').fill('12 ولت')
+ await click('.search-results button')
+ assert.match(await read('dialog h3'),/۱۲ ولت/)
+ await close()
+ await page.locator('input').fill('بوش')
+ await page.keyboard.press('Enter')
+ assert.equal(await page.locator('.catalog article').count(),1)
+ await click('.catalog .add')
+ assert.match(await read('.checkout'),/۴۹٬۵۰۰٬۰۰۰/)
+ await close()
+ await click('.mobile-only')
+ await click('dialog .menu-link:last-child')
+ assert.match(await read('dialog address'),/۱۰۲۰/)
+ await close()
+ await click('.brands button')
+ assert.equal(await page.locator('.catalog article').count(),4)
+ assert.deepEqual(errors,[])
+ console.log('All tests passed')
+ }
+} finally {await browser.close()}
